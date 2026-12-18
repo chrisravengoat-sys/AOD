@@ -1,0 +1,6 @@
+{
+  "name": "Eclipse AOD",
+  "description": "Always-On Display studio supporting images, animated GIFs, and MP4 videos when the screen is off with 210+ customization controls for clock widgets, custom fonts, battery indicators, corner shapes, and edge blur.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
