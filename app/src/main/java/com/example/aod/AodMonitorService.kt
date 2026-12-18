@@ -41,6 +41,7 @@ class AodMonitorService : Service() {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> handleScreenOff()
                 Intent.ACTION_USER_PRESENT -> {
+                    cancelFullScreenTriggerNotification()
                     sendBroadcast(Intent(ACTION_DISMISS_AOD).setPackage(packageName))
                 }
             }
@@ -50,7 +51,7 @@ class AodMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         repository = AodPreferencesRepository.getInstance(this)
-        createNotificationChannel()
+        createNotificationChannels()
 
         scope.launch {
             repository.configFlow.collectLatest { config ->
@@ -113,7 +114,35 @@ class AodMonitorService : Service() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
         }
-        startActivity(overlayIntent)
+
+        // Launch directly when permitted, and also fire full-screen lockscreen intent for Android 10+ BAL compliance
+        runCatching { startActivity(overlayIntent) }
+
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            this,
+            10,
+            overlayIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerNotification = NotificationCompat.Builder(this, TRIGGER_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("Always-On Display active")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .build()
+
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.notify(TRIGGER_NOTIFICATION_ID, triggerNotification)
+    }
+
+    private fun cancelFullScreenTriggerNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm?.cancel(TRIGGER_NOTIFICATION_ID)
     }
 
     private fun isWithinHourWindow(startHour: Int, endHour: Int): Boolean {
@@ -125,9 +154,10 @@ class AodMonitorService : Service() {
         }
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val serviceChannel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.aod_service_channel_name),
                 NotificationManager.IMPORTANCE_LOW
@@ -135,8 +165,19 @@ class AodMonitorService : Service() {
                 description = getString(R.string.aod_service_channel_desc)
                 setShowBadge(false)
             }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(channel)
+            nm.createNotificationChannel(serviceChannel)
+
+            val triggerChannel = NotificationChannel(
+                TRIGGER_CHANNEL_ID,
+                "Always-On Display Lockscreen Trigger",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Displays the Always-On Display when the screen turns off"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(triggerChannel)
         }
     }
 
@@ -176,6 +217,7 @@ class AodMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        cancelFullScreenTriggerNotification()
         runCatching { unregisterReceiver(screenReceiver) }
         AodServiceStateBus.setRunning(false)
         scope.cancel()
@@ -186,7 +228,9 @@ class AodMonitorService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "eclipse_aod_monitor_channel"
+        private const val TRIGGER_CHANNEL_ID = "eclipse_aod_trigger_channel"
         private const val NOTIFICATION_ID = 10042
+        private const val TRIGGER_NOTIFICATION_ID = 10043
         const val ACTION_STOP_SERVICE = "com.example.aod.STOP_SERVICE"
         const val ACTION_DISMISS_AOD = "com.example.aod.DISMISS_AOD"
 

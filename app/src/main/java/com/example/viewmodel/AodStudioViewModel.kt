@@ -180,24 +180,46 @@ class AodStudioViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun onCustomMediaPicked(uri: Uri, explicitType: MediaSourceType? = null) {
         val app = getApplication<Application>()
-        runCatching {
-            app.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
         val mime = app.contentResolver.getType(uri)?.lowercase().orEmpty()
         val resolvedType = explicitType ?: when {
             mime.contains("video") || mime.contains("mp4") -> MediaSourceType.VIDEO_MP4
             mime.contains("gif") -> MediaSourceType.GIF
             else -> MediaSourceType.IMAGE
         }
-        updateMedia {
-            it.copy(
-                sourceType = resolvedType,
-                customUri = uri.toString(),
-                customMimeType = mime
+        val persistedOk = runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+        }.isSuccess
+
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val finalUriString = if (persistedOk) {
+                uri.toString()
+            } else {
+                val ext = when (resolvedType) {
+                    MediaSourceType.VIDEO_MP4 -> "mp4"
+                    MediaSourceType.GIF -> "gif"
+                    else -> "jpg"
+                }
+                val destFile = java.io.File(app.filesDir, "aod_custom_media.$ext")
+                val copied = runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (copied) Uri.fromFile(destFile).toString() else uri.toString()
+            }
+            repository.updateConfig {
+                it.copy(
+                    media = it.media.copy(
+                        sourceType = resolvedType,
+                        customUri = finalUriString,
+                        customMimeType = mime
+                    )
+                )
+            }
         }
     }
 
